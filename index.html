@@ -583,8 +583,7 @@
             overlay.classList.remove('hidden');
             msg.textContent = "กำลังเปิดกล้อง...";
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                stopLiveCamera();
-                document.getElementById('actionMsg').innerHTML = "⚠️ เบราว์เซอร์นี้เปิดกล้องไม่ได้ ใช้ Chrome หรือ Safari ที่เปิดแบบ https";
+                msg.textContent = "⚠️ เบราว์เซอร์นี้เปิดกล้องไม่ได้ ใช้ Chrome หรือ Safari แล้วกดยกเลิกเพื่อลองใหม่";
                 return;
             }
             try {
@@ -597,8 +596,7 @@
                 await video.play();
                 msg.textContent = "จัดให้เห็นหน้าร้านแล้วกดถ่ายรูป";
             } catch (err) {
-                stopLiveCamera();
-                document.getElementById('actionMsg').innerHTML = "⚠️ เปิดกล้องไม่ได้ กรุณาอนุญาตการใช้กล้องในเบราว์เซอร์";
+                msg.textContent = "⚠️ เปิดกล้องไม่ได้ (" + (err.name || "ไม่ทราบสาเหตุ") + ") กรุณาอนุญาตการใช้กล้อง แล้วกดยกเลิกเพื่อลองใหม่";
             }
         }
 
