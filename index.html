@@ -585,6 +585,18 @@
 
         // ===== กล้องสด (เปิดได้เพราะหน้านี้ไม่ได้อยู่ในกรอบของ Apps Script) =====
         let liveStream = null;
+        let liveFacing = "environment";
+
+        async function startStream() {
+            if (liveStream) { liveStream.getTracks().forEach(t => t.stop()); liveStream = null; }
+            const video = document.getElementById('liveVideo');
+            liveStream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: { ideal: liveFacing }, width: { ideal: 1280 }, height: { ideal: 1280 } },
+                audio: false
+            });
+            video.srcObject = liveStream;
+            await video.play();
+        }
 
         async function openLiveCamera() {
             const overlay = document.getElementById('liveCam');
@@ -596,13 +608,7 @@
                 return;
             }
             try {
-                liveStream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 1280 } },
-                    audio: false
-                });
-                const video = document.getElementById('liveVideo');
-                video.srcObject = liveStream;
-                await video.play();
+                await startStream();
                 msg.textContent = "จัดให้เห็นหน้าร้านแล้วกดถ่ายรูป";
             } catch (err) {
                 msg.textContent = "⚠️ เปิดกล้องไม่ได้ (" + (err.name || "ไม่ทราบสาเหตุ") + ") กรุณาอนุญาตการใช้กล้อง แล้วกดยกเลิกเพื่อลองใหม่";
@@ -618,6 +624,18 @@
 
         document.addEventListener('DOMContentLoaded', function () {
             document.getElementById('liveCancel').addEventListener('click', stopLiveCamera);
+            document.getElementById('liveFlip').addEventListener('click', async function () {
+                liveFacing = liveFacing === "environment" ? "user" : "environment";
+                const msg = document.getElementById('liveMsg');
+                msg.textContent = "กำลังสลับกล้อง...";
+                try {
+                    await startStream();
+                    msg.textContent = "จัดให้เห็นหน้าร้านแล้วกดถ่ายรูป";
+                } catch (err) {
+                    liveFacing = liveFacing === "environment" ? "user" : "environment";
+                    msg.textContent = "⚠️ สลับกล้องไม่ได้ (" + (err.name || "ไม่ทราบสาเหตุ") + ")";
+                }
+            });
             document.getElementById('liveShot').addEventListener('click', function () {
                 const video = document.getElementById('liveVideo');
                 if (!video.videoWidth) return;
@@ -887,6 +905,7 @@
         <video id="liveVideo" autoplay playsinline muted style="width:100%;max-width:520px;max-height:72vh;object-fit:cover;border-radius:12px;background:#111;"></video>
         <div id="liveMsg" style="color:#fff;margin-top:10px;font-size:14px;">กำลังเปิดกล้อง...</div>
         <div style="display:flex;gap:12px;margin-top:14px;">
+            <button id="liveFlip" type="button" style="padding:12px 16px;border:none;border-radius:999px;background:#0ea5e9;color:#fff;font-weight:700;font-size:16px;">🔄 สลับกล้อง</button>
             <button id="liveShot" type="button" style="padding:12px 22px;border:none;border-radius:999px;background:#2563eb;color:#fff;font-weight:700;font-size:16px;">📸 ถ่ายรูป</button>
             <button id="liveCancel" type="button" style="padding:12px 22px;border:none;border-radius:999px;background:#475569;color:#fff;font-weight:700;font-size:16px;">ยกเลิก</button>
         </div>
