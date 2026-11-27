@@ -543,7 +543,7 @@
             setPill("กำลังตรวจสอบ...", "gray");
             setActionButtons(false, false);
             actionMsg.innerText = "";
-            getJson(`action=checkStatus&user=${encodeURIComponent(currentUser)}&shop=${encodeURIComponent(currentShop)}`)
+            getJson(`action=checkStatus&user=${encodeURIComponent(currentUser)}&shop=${encodeURIComponent(currentShop)}&job=${encodeURIComponent(currentJob || "")}`)
                 .then(data => { updateButtonStates(data.hasCheckIn, data.hasCheckOut); })
                 .catch(() => { setPill("เชื่อมต่อไม่ได้", "gray"); actionMsg.innerText = NET_ERR; });
         }
@@ -913,5 +913,6 @@
     <script>
         if ("serviceWorker" in navigator) { navigator.serviceWorker.register("sw.js"); }
     </script>
+    <div id="appVer" style="position:fixed;bottom:4px;right:8px;font-size:11px;color:#94a3b8;z-index:50;pointer-events:none;">V.app 1.4 · 27/11/2569</div>
 </body>
 </html>
