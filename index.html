@@ -4,14 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>ระบบเช็คอินพนักงาน</title>
-    <meta property="og:type" content="website">
-    <meta property="og:title" content="ระบบเช็คอินพนักงาน SF">
-    <meta property="og:description" content="เข้าสู่ระบบด้วยรหัสร้าน 4 หลัก แล้วเช็คอินเข้างาน ออกงาน">
-    <meta property="og:url" content="https://kanokpornp-del.github.io/checkin-sfcl/">
-    <meta property="og:image" content="https://kanokpornp-del.github.io/checkin-sfcl/preview.png">
-    <meta property="og:image:width" content="1200">
-    <meta property="og:image:height" content="630">
-    <meta name="twitter:card" content="summary_large_image">
 
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -244,6 +236,15 @@
         .reason-chip:hover { border-color: #fca5a5; }
         .reason-chip.on { background: linear-gradient(135deg, #fca5a5, #ef4444); color: #fff; border-color: transparent; box-shadow: 0 6px 14px rgba(239,68,68,.3); }
     </style>
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="ระบบเช็คอินพนักงาน SF">
+    <meta property="og:description" content="เข้าสู่ระบบด้วยรหัสร้าน 4 หลัก แล้วเช็คอินเข้างาน ออกงาน">
+    <meta property="og:url" content="https://kanokpornp-del.github.io/checkin-sfcl/">
+    <meta property="og:image" content="https://kanokpornp-del.github.io/checkin-sfcl/icon-512.png">
+    <meta property="og:image:width" content="512">
+    <meta property="og:image:height" content="512">
+    <meta name="twitter:card" content="summary">
+    <meta name="description" content="ระบบเช็คอินพนักงาน SF">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1e40af">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -255,7 +256,7 @@
 
         <!-- 1) ล็อกอินด้วยรหัสร้าน -->
         <section id="loginSection" class="pad-section">
-            <img class="app-logo" src="https://drive.google.com/thumbnail?id=1YFJ5QWsF1p1fF2eh8VmkLoLjlt7KeJ8Y&sz=w600" alt="โลโก้บริษัท">
+            <img class="app-logo" src="icon-512.png" alt="โลโก้บริษัท">
             <h2>ล็อกอินเข้าใช้งาน</h2>
             <p class="sub">กรอกรหัสผ่านตัวเลข 4 หลัก</p>
             <div class="pin-dots" id="pinDots"></div>
@@ -263,9 +264,9 @@
             <div id="loginMsg" class="status-msg"></div>
         </section>
 
-        <!-- 2) เลือกชื่อพนักงาน -->
+        <!-- 2) ตรวจสอบข้อมูล -->
         <section id="empSection" class="emp-section hidden">
-            <h2>เลือกชื่อพนักงาน</h2>
+            <h2>ตรวจสอบข้อมูล</h2>
             <p class="sub" id="empStore"></p>
             <div class="emp-list" id="empList"></div>
             <div style="margin-top: 14px;"><button type="button" class="btn-link" onclick="backToPin()">ย้อนกลับ</button></div>
@@ -584,6 +585,18 @@
 
         // ===== กล้องสด (เปิดได้เพราะหน้านี้ไม่ได้อยู่ในกรอบของ Apps Script) =====
         let liveStream = null;
+        let liveFacing = "environment";
+
+        async function startStream() {
+            if (liveStream) { liveStream.getTracks().forEach(t => t.stop()); liveStream = null; }
+            const video = document.getElementById('liveVideo');
+            liveStream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: { ideal: liveFacing }, width: { ideal: 1280 }, height: { ideal: 1280 } },
+                audio: false
+            });
+            video.srcObject = liveStream;
+            await video.play();
+        }
 
         async function openLiveCamera() {
             const overlay = document.getElementById('liveCam');
@@ -595,13 +608,7 @@
                 return;
             }
             try {
-                liveStream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 1280 } },
-                    audio: false
-                });
-                const video = document.getElementById('liveVideo');
-                video.srcObject = liveStream;
-                await video.play();
+                await startStream();
                 msg.textContent = "จัดให้เห็นหน้าร้านแล้วกดถ่ายรูป";
             } catch (err) {
                 msg.textContent = "⚠️ เปิดกล้องไม่ได้ (" + (err.name || "ไม่ทราบสาเหตุ") + ") กรุณาอนุญาตการใช้กล้อง แล้วกดยกเลิกเพื่อลองใหม่";
@@ -617,6 +624,18 @@
 
         document.addEventListener('DOMContentLoaded', function () {
             document.getElementById('liveCancel').addEventListener('click', stopLiveCamera);
+            document.getElementById('liveFlip').addEventListener('click', async function () {
+                liveFacing = liveFacing === "environment" ? "user" : "environment";
+                const msg = document.getElementById('liveMsg');
+                msg.textContent = "กำลังสลับกล้อง...";
+                try {
+                    await startStream();
+                    msg.textContent = "จัดให้เห็นหน้าร้านแล้วกดถ่ายรูป";
+                } catch (err) {
+                    liveFacing = liveFacing === "environment" ? "user" : "environment";
+                    msg.textContent = "⚠️ สลับกล้องไม่ได้ (" + (err.name || "ไม่ทราบสาเหตุ") + ")";
+                }
+            });
             document.getElementById('liveShot').addEventListener('click', function () {
                 const video = document.getElementById('liveVideo');
                 if (!video.videoWidth) return;
@@ -886,6 +905,7 @@
         <video id="liveVideo" autoplay playsinline muted style="width:100%;max-width:520px;max-height:72vh;object-fit:cover;border-radius:12px;background:#111;"></video>
         <div id="liveMsg" style="color:#fff;margin-top:10px;font-size:14px;">กำลังเปิดกล้อง...</div>
         <div style="display:flex;gap:12px;margin-top:14px;">
+            <button id="liveFlip" type="button" style="padding:12px 16px;border:none;border-radius:999px;background:#0ea5e9;color:#fff;font-weight:700;font-size:16px;">🔄 สลับกล้อง</button>
             <button id="liveShot" type="button" style="padding:12px 22px;border:none;border-radius:999px;background:#2563eb;color:#fff;font-weight:700;font-size:16px;">📸 ถ่ายรูป</button>
             <button id="liveCancel" type="button" style="padding:12px 22px;border:none;border-radius:999px;background:#475569;color:#fff;font-weight:700;font-size:16px;">ยกเลิก</button>
         </div>
