@@ -1,0 +1,1085 @@
+// ===== ค่าที่ไม่ใช่ความลับ =====
+const SPREADSHEET_ID = "1kKUCap3HuWF0r34r4LTbFDtRGQJDw_fjS4057YCWl-s";
+const DRIVE_FOLDER_ID = "1zx_3E8AlAUfoJPYKB4P8qMXZN3pnaHEB"; // โฟลเดอร์เก็บรูปเข้า-ออกงาน
+
+// ชีตสำหรับล็อกอินด้วยรหัสร้าน (คนละไฟล์กับชีต report/Users)
+// PASS_SHEET: แท็บ "ชีต4" คอลัมน์ A = JOB, คอลัมน์ B = ชื่อร้านแบบเต็ม, คอลัมน์ C = รหัส 4 หลัก
+// ใช้ไฟล์เดียว 1kKUCap: แท็บ report และ ชีต4 (ไม่มีแท็บ Emp และไม่ดึงจากไฟล์อื่น)
+const PASS_SHEET_ID = "1kKUCap3HuWF0r34r4LTbFDtRGQJDw_fjS4057YCWl-s";
+const PASS_TAB = "ชีต4"; // แท็บที่เก็บรหัสร้าน: A = Job, B = ชื่อร้านเต็ม, C = รหัส 4 หลัก
+
+// ===== ค่าลับ: ตั้งใน Project Settings > Script Properties =====
+//   TELEGRAM_BOT_TOKEN       = token ใหม่จาก BotFather (อันเก่าต้อง revoke แล้ว)
+//   TELEGRAM_CHAT_ID         = Chat ID กลุ่มหลัก เช่น -5559945612
+function getTgConfig_() {
+  var props = PropertiesService.getScriptProperties();
+  var groups = {};
+  try {
+    groups = JSON.parse(props.getProperty("TELEGRAM_DISTRICT_GROUPS") || "{}");
+  } catch (e) {
+    console.error("TELEGRAM_DISTRICT_GROUPS ไม่ใช่ JSON ที่ถูกต้อง");
+  }
+  return {
+    token: props.getProperty("TELEGRAM_BOT_TOKEN") || "",
+    chatId: props.getProperty("TELEGRAM_CHAT_ID") || "",
+    districtGroups: groups
+  };
+}
+
+// แคชข้อมูลอ้างอิง (รหัสร้าน / Emp / Quota) ไว้ 5 นาที เพื่อให้ล็อกอินและแจ้งเตือนเร็วขึ้น
+// ถ้าแก้ชีตแล้วอยากให้มีผลทันที ให้รอ 5 นาที หรือเปลี่ยนชื่อ key ในฟังก์ชันนี้
+var CACHE_SEC = 300;
+function getRowsCached_(key, spreadsheetId, tabName) {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+
+  var sheet = SpreadsheetApp.openById(spreadsheetId).getSheetByName(tabName);
+  if (!sheet) return null;
+  var rows = sheet.getDataRange().getValues();
+  try {
+    var json = JSON.stringify(rows);
+    if (json.length < 95000) cache.put(key, json, CACHE_SEC); // CacheService จำกัดขนาดต่อ key
+  } catch (e) {
+    console.error("cache skip: " + e.toString());
+  }
+  return rows;
+}
+
+function jsonOut_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ดึงเฉพาะแถวของวันนี้จากชีต report
+// อาศัยว่าแถวถูก appendRow เรียงตามเวลา จึงอ่านคอลัมน์ A ก่อน แล้วค่อยอ่านเฉพาะช่วงของวันนี้
+// คืน { startRow: เลขแถวจริงในชีตของแถวแรกของวันนี้, rows: ข้อมูลตั้งแต่แถวนั้นถึงท้ายชีต }
+function getTodayReportRows_(reportSheet) {
+  var empty = { startRow: 0, rows: [] };
+  if (!reportSheet) return empty;
+
+  var last = reportSheet.getLastRow();
+  if (last < 2) return empty;
+
+  var todayStr = Utilities.formatDate(new Date(), "GMT+7", "yyyy-MM-dd");
+  var dates = reportSheet.getRange(2, 1, last - 1, 1).getValues();
+
+  var first = -1;
+  for (var i = 0; i < dates.length; i++) {
+    if (!dates[i][0]) continue;
+    if (Utilities.formatDate(new Date(dates[i][0]), "GMT+7", "yyyy-MM-dd") === todayStr) {
+      first = i;
+      break;
+    }
+  }
+  if (first === -1) return empty;
+
+  var startRow = first + 2;
+  var rows = reportSheet
+    .getRange(startRow, 1, last - startRow + 1, reportSheet.getLastColumn())
+    .getValues();
+  return { startRow: startRow, rows: rows };
+}
+
+// ===== doGet: หน้าเว็บ + ข้อมูลที่ไม่มีรหัสผ่าน =====
+function doGet(e) {
+  var action = e.parameter.action;
+
+  // หน้าหลังบ้าน: ?page=dashboard
+  if (e.parameter.page === "dashboard") {
+    // ส่งรหัสแอดมินจาก URL (?page=dashboard&pin=xxxx) เข้าไปในหน้า HTML ตั้งแต่ฝั่งเซิร์ฟเวอร์
+    // ไม่พึ่ง sessionStorage หรือ URL ฝั่งเบราว์เซอร์ ซึ่งหายได้ใน iframe ของ Apps Script
+    var tpl = HtmlService.createTemplateFromFile('dashboard');
+    tpl.adminPin = String(e.parameter.pin || "");
+    return tpl.evaluate()
+      .setTitle('Daily Attendance Report')
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
+
+  if (!action) {
+    return HtmlService.createTemplateFromFile('index')
+      .evaluate()
+      .setTitle('ระบบเช็คอิน-เช็คเอาต์พนักงาน')
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
+
+  try {
+    if (action === "checkStatus") return handleCheckStatus_(e.parameter);
+    if (action === "getSubData") return handleGetSubData_(e.parameter);
+    if (action === "getSummary") return handleGetSummary_();
+    return jsonOut_({ status: "error", message: "ไม่รู้จัก action: " + action });
+  } catch (err) {
+    return jsonOut_({ status: "error", message: err.toString() });
+  }
+}
+
+function handleCheckStatus_(p) {
+  var userParam = String(p.user || "").trim().toLowerCase();
+  var shopParam = String(p.shop || "").trim();
+
+  var reportSheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName("report");
+  var hasCheckIn = false;
+  var hasCheckOut = false;
+
+  getTodayReportRows_(reportSheet).rows.forEach(function (row) {
+    if (!row[0]) return;
+    if (String(row[1]).trim().toLowerCase() === userParam && String(row[2]).trim() === shopParam) {
+      if (row[3]) hasCheckIn = true;
+      if (row[5]) hasCheckOut = true;
+    }
+  });
+
+  return jsonOut_({ hasCheckIn: hasCheckIn, hasCheckOut: hasCheckOut });
+}
+
+function handleGetSubData_(p) {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var userSheet = ss.getSheetByName("Users");
+  if (!userSheet) return jsonOut_({ status: "error", message: "ไม่พบแผ่นงานชื่อ Users" });
+
+  var data = userSheet.getDataRange().getValues();
+  var targetUser = p.targetUser ? String(p.targetUser).trim().toLowerCase() : "";
+  var subUsers = [];
+  var subShops = [];
+
+  for (var k = 1; k < data.length; k++) {
+    var sheetUser = data[k][0] ? String(data[k][0]).trim().toLowerCase() : "";
+    var valF = data[k][5] ? String(data[k][5]).trim() : "";
+    var valG = data[k][6] ? String(data[k][6]).trim() : "";
+
+    if (valF !== "" && subUsers.indexOf(valF) === -1) subUsers.push(valF);
+
+    if (targetUser !== "") {
+      if (sheetUser === targetUser || valF.toLowerCase() === targetUser) {
+        if (valG !== "" && subShops.indexOf(valG) === -1) subShops.push(valG);
+      }
+    }
+  }
+
+  subUsers.sort();
+  subShops.sort();
+
+  return jsonOut_({ status: "success", subUsers: subUsers, subShops: subShops });
+}
+
+function handleGetSummary_() {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var userSheet = ss.getSheetByName("Users");
+  var reportSheet = ss.getSheetByName("report");
+  if (!userSheet || !reportSheet) {
+    return jsonOut_({ status: "error", message: "ไม่พบแผ่นงาน Users หรือ report" });
+  }
+
+  var userData = userSheet.getDataRange().getValues();
+  var allEmployees = [];
+  for (var u = 1; u < userData.length; u++) {
+    var valF = userData[u][5] ? String(userData[u][5]).trim() : "";
+    if (valF !== "" && allEmployees.indexOf(valF) === -1) allEmployees.push(valF);
+  }
+
+  var todayStr = Utilities.formatDate(new Date(), "GMT+7", "yyyy-MM-dd");
+  var checkedInToday = [];
+
+  getTodayReportRows_(reportSheet).rows.forEach(function (row) {
+    if (!row[0] || !row[3]) return;
+    var logUser = row[1] ? String(row[1]).trim() : "";
+    if (logUser === "") return;
+
+    var cleanUser = logUser;
+    if (logUser.indexOf("หน่วยแทน (") !== -1 && logUser.indexOf(")") !== -1) {
+      cleanUser = logUser.substring(logUser.indexOf("(") + 1, logUser.indexOf(")")).trim();
+    }
+
+    for (var ei = 0; ei < allEmployees.length; ei++) {
+      if (allEmployees[ei].toLowerCase() === cleanUser.toLowerCase()) {
+        if (checkedInToday.indexOf(allEmployees[ei]) === -1) checkedInToday.push(allEmployees[ei]);
+        break;
+      }
+    }
+  });
+
+  var notCheckedInEmployees = allEmployees.filter(function (name) {
+    return checkedInToday.indexOf(name) === -1;
+  });
+
+  return jsonOut_({
+    status: "success",
+    date: todayStr,
+    totalEmployees: allEmployees.length,
+    checkedInCount: checkedInToday.length,
+    notCheckedInCount: notCheckedInEmployees.length,
+    checkedInList: checkedInToday,
+    notCheckedInList: notCheckedInEmployees
+  });
+}
+
+// ข้อมูลสำหรับหน้า dashboard: ยอดตามเขตจากชีต Quota + สถานะเข้างานวันนี้จากชีต report
+// แมปชื่อพนักงาน -> รหัสพนักงาน (Emp คอลัมน์ A = รหัส, C = ชื่อ) ใช้แทนชื่อในหน้า DB
+// ไม่มีแท็บ Emp แล้ว (ยึดรหัสร้านเป็นหลัก) จึงคืนค่าว่าง ชื่อที่ส่งเข้า report จะแสดงเป็น "-"
+function empCodeMap_() {
+  return {};
+}
+
+function codeLookup_(map, v) {
+  return map[cleanNameForCompare(String(v || ""))] || "-";
+}
+
+// วันที่ yyyy-MM-dd จากค่าที่ส่งมา ถ้าไม่ได้ส่งมาใช้วันนี้ (GMT+7)
+function normalizeDay_(dateStr) {
+  var s = String(dateStr || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  return Utilities.formatDate(new Date(), "GMT+7", "yyyy-MM-dd");
+}
+
+// แถว report ของวันที่กำหนด (อ่านทุกแถวแล้วกรองตามวัน รองรับการดูย้อนหลัง)
+function getRowsForDate_(reportSheet, day) {
+  if (!reportSheet) return [];
+  var last = reportSheet.getLastRow();
+  if (last < 2) return [];
+  var width = Math.max(12, reportSheet.getLastColumn());
+  var rows = reportSheet.getRange(2, 1, last - 1, width).getValues();
+  return rows.filter(function (row) {
+    if (!row[0]) return false;
+    return Utilities.formatDate(new Date(row[0]), "GMT+7", "yyyy-MM-dd") === day;
+  });
+}
+
+// ข้อมูลหน้า DB ตามวันที่เลือก (ค่าเริ่มต้น = วันนี้)
+// ทุกอย่างอ่านจากไฟล์เดียว 1kKUCap: report (ข้อมูลเข้า/ออก/ลา) และ ชีต4 (รายชื่อร้านทั้งหมด)
+// Job ของแต่ละแถวอ่านจากคอลัมน์ L ของ report ก่อน ถ้าว่างจึงใช้ Job ของร้านจากชีต4
+// ปุ่ม Job ทำจาก Job ที่มีในรีพอตของวันนั้น
+function handleDashboardData_(dateStr) {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var quotaSheet = ss.getSheetByName("Quota");
+  var reportSheet = ss.getSheetByName("report");
+  if (!reportSheet) {
+    return jsonOut_({ status: "error", message: "ไม่พบแผ่น report" });
+  }
+
+  var day = normalizeDay_(dateStr);
+  var dayRows = getRowsForDate_(reportSheet, day);
+  var codeOf = empCodeMap_(); // ไม่มีแท็บ Emp จึงว่าง ชื่อบุคคลจะไม่ถูกส่งไปหน้า DB
+
+  // ----- ร้านทั้งหมดจากชีต4 (1 รหัส = 1 ร้าน = 1 Job) -----
+  var storeSheet = SpreadsheetApp.openById(PASS_SHEET_ID).getSheetByName(PASS_TAB);
+  var storeRows = storeSheet ? storeSheet.getDataRange().getValues() : [];
+  var masterStores = [];          // ชื่อร้านไม่ซ้ำ (ใช้นับยอดรวมทั้งหมด)
+  var masterJobOf = {};           // ชื่อร้าน -> Job แรกที่พบ
+  var masterByJob = {};           // Job -> [ชื่อร้าน] (ร้านเดียวกันอยู่คนละ Job ได้)
+  var masterPin = {};             // "Job|ชื่อร้าน" -> รหัส 4 หลัก
+  for (var s = 1; s < storeRows.length; s++) {
+    var sJob = String(storeRows[s][0] || "").trim() || "ไม่ระบุ Job";
+    var sStore = String(storeRows[s][1] || "").trim();
+    var sPin = String(storeRows[s][2] || "").trim();
+    if (!sStore || masterPin[sJob + "|" + sStore] !== undefined) continue;
+    masterPin[sJob + "|" + sStore] = sPin;
+    if (!masterJobOf[sStore]) { masterJobOf[sStore] = sJob; masterStores.push(sStore); }
+    if (!masterByJob[sJob]) masterByJob[sJob] = [];
+    masterByJob[sJob].push(sStore);
+  }
+  // ชื่อที่แสดงในหน้า DB: ชื่อร้านอย่างเดียว
+  function labelOf(job, store) {
+    return store; // ไม่แสดงรหัสร้านในหน้า DB
+  }
+  function firstLabelOf(store) {
+    return labelOf(masterJobOf[store] || "", store);
+  }
+
+  function jobOfRow(row) {
+    var fromReport = String(row[11] || "").trim();
+    if (fromReport) return fromReport;
+    return masterJobOf[String(row[2] || "").trim()] || "ไม่ระบุ Job";
+  }
+  function shopOfRow(row) { return String(row[2] || "").trim(); }
+  function whoOfRow(row) { return String(row[10] || row[1] || "").trim(); }
+  function addTo(map, key, val) {
+    if (!map[key]) map[key] = {};
+    map[key][val] = true;
+  }
+
+  // ----- คนลา/หยุด (แถวที่ยังไม่มีเวลาเข้างาน และหมายเหตุขึ้นต้นด้วย "ไม่สามารถทำงาน") -----
+  var leaveCounts = { "ลาป่วย": 0, "ลากิจ": 0, "แผนหยุด": 0, "อื่นๆ": 0 };
+  var leaveByName = {};
+  var leaveUnique = {};
+  var leaveShops = {};
+  var jobLeaveWho = {};
+  var jobLeaveShops = {};
+  dayRows.forEach(function (row) {
+    if (row[3]) return;
+    var note = row[7] ? String(row[7]).trim() : "";
+    if (note.indexOf("ไม่สามารถทำงาน") !== 0) return;
+    var reason = note.replace(/^ไม่สามารถทำงาน:?\s*/, "").split("|")[0].trim();
+    if (!leaveCounts.hasOwnProperty(reason)) reason = "อื่นๆ";
+    var who = whoOfRow(row);
+    var shop = shopOfRow(row);
+    var jn = jobOfRow(row);
+    if (who) {
+      leaveByName[cleanNameForCompare(who)] = reason;
+      leaveUnique[cleanNameForCompare(who)] = { reason: reason, shop: shop, job: jn };
+      addTo(jobLeaveWho, jn, who);
+    }
+    if (shop) {
+      leaveShops[shop] = true;
+      addTo(jobLeaveShops, jn, shop);
+    }
+  });
+  Object.keys(leaveUnique).forEach(function (k) { leaveCounts[leaveUnique[k].reason]++; });
+  // รายการลา: แสดงชื่อร้าน (ไม่แสดงชื่อบุคคล)
+  var leaveList = Object.keys(leaveUnique).map(function (k) {
+    return { name: leaveUnique[k].shop ? labelOf(leaveUnique[k].job, leaveUnique[k].shop) : "-", reason: leaveUnique[k].reason };
+  });
+  var leaveTotal = leaveList.length;
+  // ----- ลารายร้านแยกตาม Job (ใช้ในมุมมองรายหัว Job) -----
+  var jobLeaveCounts = {};
+  var jobLeaveList = {};
+  Object.keys(leaveUnique).forEach(function (k) {
+    var u = leaveUnique[k];
+    var jn2 = u.job;
+    if (!jobLeaveCounts[jn2]) jobLeaveCounts[jn2] = { "ลาป่วย": 0, "ลากิจ": 0, "แผนหยุด": 0, "อื่นๆ": 0 };
+    jobLeaveCounts[jn2][u.reason]++;
+    if (!jobLeaveList[jn2]) jobLeaveList[jn2] = [];
+    jobLeaveList[jn2].push({ name: u.shop ? labelOf(jn2, u.shop) : "-", reason: u.reason });
+  });
+
+  // ----- เข้างานแล้ว -----
+  var checkedNames = {};
+  var arrivedWho = {};
+  var arrivedShops = {};
+  var jobCheckedWho = {};
+  var jobShops = {};
+  dayRows.forEach(function (row) {
+    if (!row[3]) return;
+    var who = whoOfRow(row);
+    var shop = shopOfRow(row);
+    var jn = jobOfRow(row);
+    if (who) {
+      checkedNames[cleanNameForCompare(who)] = true;
+      arrivedWho[who] = true;
+      addTo(jobCheckedWho, jn, who);
+    }
+    if (shop) {
+      arrivedShops[shop] = true;
+      addTo(jobShops, jn, shop);
+    }
+  });
+
+  // ----- ยอดตามเขต (ถ้ามีแท็บ Quota) -----
+  var quotaData = quotaSheet ? quotaSheet.getDataRange().getValues() : [];
+  var districts = {};
+  var order = [];
+  var last = "";
+  for (var i = 1; i < quotaData.length; i++) {
+    var colA = quotaData[i][0] ? String(quotaData[i][0]).trim() : "";
+    var colC = quotaData[i][2] ? String(quotaData[i][2]).trim() : "";
+    var colD = quotaData[i][3] ? String(quotaData[i][3]).trim() : "";
+
+    if (colA !== "" && isNaN(colA)) last = colA;
+    if (last === "") continue;
+
+    if (!districts[last]) {
+      districts[last] = { name: last, total: 0, arrived: [], leave: [], missing: [] };
+      order.push(last);
+    }
+    if (colD !== "" && !isNaN(colD)) districts[last].total = parseInt(colD, 10);
+    if (colC !== "") {
+      var key = cleanNameForCompare(colC);
+      var shownCode = codeLookup_(codeOf, colC);
+      if (checkedNames[key]) districts[last].arrived.push(shownCode);
+      else if (leaveByName[key]) districts[last].leave.push({ name: shownCode, reason: leaveByName[key] });
+      else districts[last].missing.push(shownCode);
+    }
+  }
+  var list = order.map(function (k) {
+    var d = districts[k];
+    var leaveCount = d.leave.length;
+    var net = Math.max(0, d.total - leaveCount);
+    return {
+      name: d.name,
+      total: d.total,
+      net: net,
+      arrivedCount: d.arrived.length,
+      leaveCount: leaveCount,
+      waitingCount: Math.max(0, net - d.arrived.length),
+      arrived: d.arrived,
+      leave: d.leave,
+      missing: d.missing
+    };
+  });
+  var peopleQuota = 0, peopleExpectedQuota = 0, peopleArrivedQuota = 0;
+  list.forEach(function (d) {
+    peopleQuota += d.total;
+    peopleExpectedQuota += d.net;
+    peopleArrivedQuota += d.arrivedCount;
+  });
+
+  // ----- ร้านทั้งหมด (ชีต4 + ร้านที่เข้างานแต่ไม่อยู่ในชีต4) -----
+  var allStores = masterStores.slice();
+  Object.keys(arrivedShops).forEach(function (sh) {
+    if (!masterJobOf[sh]) allStores.push(sh);
+  });
+  var storesArrivedList = allStores.filter(function (sn) { return !!arrivedShops[sn]; }).map(firstLabelOf);
+  var storesMissingList = allStores.filter(function (sn) { return !arrivedShops[sn]; }).map(firstLabelOf);
+
+  // ----- ปุ่ม Job = Job ที่มีในรีพอตของวันนั้น -----
+  // Job ทั้งหมดจากชีต4 (เพิ่ม Job ใหม่ในชีต4 แล้วจะขึ้นอัตโนมัติ) + Job ที่มีในรีพอตของวันนั้น
+  var jobNames = {};
+  Object.keys(masterByJob).forEach(function (j) { if (j) jobNames[j] = true; });
+  dayRows.forEach(function (row) { jobNames[jobOfRow(row)] = true; });
+  var jobList = Object.keys(jobNames).sort();
+
+  var jobsOut = jobList.map(function (jn) {
+    var stores = (masterByJob[jn] || []).slice();
+    Object.keys(jobShops[jn] || {}).forEach(function (sh) {
+      if (stores.indexOf(sh) === -1) stores.push(sh);
+    });
+    var arrivedHere = jobShops[jn] || {};
+    var arrivedList = stores.filter(function (sn) { return !!arrivedHere[sn]; }).map(function (sn) { return labelOf(jn, sn); });
+    var missingList = stores.filter(function (sn) { return !arrivedHere[sn]; }).map(function (sn) { return labelOf(jn, sn); });
+    var arrivedP = Object.keys(jobCheckedWho[jn] || {}).length;
+    var leaveS = Object.keys(jobLeaveShops[jn] || {}).length;
+    var expectedP = Math.max(0, stores.length - leaveS);
+    return {
+      name: jn,
+      storesTotal: stores.length,
+      storesArrived: arrivedList.length,
+      storesArrivedList: arrivedList,
+      storesMissingList: missingList,
+      peopleArrived: arrivedP,
+      peopleLeave: Object.keys(jobLeaveWho[jn] || {}).length,
+      leaveCounts: jobLeaveCounts[jn] || { "ลาป่วย": 0, "ลากิจ": 0, "แผนหยุด": 0, "อื่นๆ": 0 },
+      leaveList: jobLeaveList[jn] || [],
+      peopleExpected: expectedP,
+      peopleWaiting: Math.max(0, expectedP - arrivedP)
+    };
+  });
+
+  // ----- รูปเช็คอินของวันนั้น -----
+  var photos = [];
+  dayRows.forEach(function (row) {
+    if (!row[3]) return;
+    var photoIn = driveFileIdFromUrl_(row[4]);
+    var photoOut = driveFileIdFromUrl_(row[6]);
+    if (!photoIn && !photoOut) return;
+    photos.push({
+      job: jobOfRow(row),
+      shop: shopOfRow(row),
+      name: labelOf(jobOfRow(row), shopOfRow(row)),
+      inTime: Utilities.formatDate(new Date(row[3]), "GMT+7", "HH:mm"),
+      outTime: row[5] ? Utilities.formatDate(new Date(row[5]), "GMT+7", "HH:mm") : "",
+      photoIn: photoIn,
+      photoOut: photoOut
+    });
+  });
+
+  // ----- ตัวเลขรวม -----
+  var arrivedTotal = Object.keys(arrivedWho).length;
+  var leaveShopCount = Object.keys(leaveShops).length;
+  var hasQuota = list.length > 0;
+  var peopleArrived = hasQuota ? peopleArrivedQuota : arrivedTotal;
+  var baseExpected = hasQuota ? peopleExpectedQuota : Math.max(0, allStores.length - leaveShopCount);
+  var waitingTotal = Math.max(0, baseExpected - peopleArrived);
+
+  var dp = day.split("-");
+  return jsonOut_({
+    status: "success",
+    date: dp[2] + "/" + dp[1] + "/" + dp[0],
+    storesArrived: storesArrivedList.length,
+    storesTotal: allStores.length,
+    storesArrivedList: storesArrivedList,
+    storesMissingList: storesMissingList,
+    jobs: jobsOut,
+    peopleArrived: peopleArrived,
+    peopleExpected: baseExpected,
+    peopleQuota: peopleQuota,
+    peopleLeave: leaveTotal,
+    peopleWaiting: waitingTotal,
+    leaveCounts: leaveCounts,
+    leaveList: leaveList,
+    photos: photos,
+    districts: list
+  });
+}
+
+// ===== doPost: login ด้วย PIN + บันทึกเวลา =====
+function doPost(e) {
+  try {
+    var postData = JSON.parse(e.postData.contents);
+    if (postData.action === "login") return handleLogin_(postData.pass);
+    if (postData.action === "attendance") return handleAttendance_(postData);
+    if (postData.action === "dashboard") {
+      if (!isAdminPin_(postData.pin)) return jsonOut_({ status: "error", message: "รหัสแอดมินไม่ถูกต้อง" });
+      return handleDashboardData_(postData.date);
+    }
+    if (postData.action === "exportMonthly") {
+      if (!isAdminPin_(postData.pin)) return jsonOut_({ status: "error", message: "รหัสแอดมินไม่ถูกต้อง" });
+      return handleExportMonthly_(postData.month, postData.job);
+    }
+    return jsonOut_({ status: "error", message: "ไม่รู้จัก action" });
+  } catch (error) {
+    return jsonOut_({ status: "error", message: error.toString() });
+  }
+}
+
+// รหัสแอดมิน (เก็บใน Script Properties ชื่อ ADMIN_PIN) ใช้เข้าหน้าหลังบ้านเท่านั้น
+function isAdminPin_(pin) {
+  var adminPin = PropertiesService.getScriptProperties().getProperty("ADMIN_PIN") || "";
+  return adminPin !== "" && normalizePin_(adminPin) === normalizePin_(pin);
+}
+
+// เทียบรหัส 4 หลัก: ชีต Google อาจตัดเลข 0 ข้างหน้า เช่น 0739 -> 739 จึงเติม 0 กลับให้ครบ 4 หลัก
+function normalizePin_(v) {
+  var s = String(v === null || v === undefined ? "" : v).trim();
+  if (/^\d+$/.test(s) && s.length < 4) s = ("0000" + s).slice(-4);
+  return s;
+}
+
+// ล็อกอินด้วยรหัสร้าน 4 หลัก -> หาชื่อร้านจากชีต Password -> แสดงพนักงานของร้านนั้นจากชีต Emp
+function handleLogin_(pinRaw) {
+  var pin = normalizePin_(pinRaw);
+  if (!/^\d{4}$/.test(pin)) {
+    return jsonOut_({ status: "error", message: "รหัสต้องเป็นตัวเลข 4 หลัก" });
+  }
+
+  // รหัสแอดมิน: ส่งไปหน้าหลังบ้านแทนการเข้าเช็คอิน
+  if (isAdminPin_(pin)) return jsonOut_({ status: "success", admin: true });
+
+  var passRows = getRowsCached_("pass_v2_" + PASS_TAB, PASS_SHEET_ID, PASS_TAB); // เปลี่ยนชื่อ key เพื่อไม่ให้ใช้แคชเลย์เอาต์เดิม
+  if (!passRows) {
+    return jsonOut_({ status: "error", message: "ไม่พบแท็บ " + PASS_TAB + " ในไฟล์รหัสร้าน" });
+  }
+  // ชีต4: A = JOB, B = ชื่อร้านเต็ม, C = รหัส 4 หลัก
+  var storeName = "";
+  var jobName = "";
+  for (var i = 1; i < passRows.length; i++) {
+    if (!passRows[i][1]) continue;
+    if (normalizePin_(passRows[i][2]) === pin) {
+      storeName = String(passRows[i][1]).trim();
+      jobName = String(passRows[i][0] || "").trim();
+      break;
+    }
+  }
+  if (!storeName) {
+    return jsonOut_({ status: "error", message: "รหัสผ่านไม่ถูกต้อง" });
+  }
+
+  // ยึดรหัสร้านเป็นหลัก: 1 รหัส = 1 ร้าน = 1 Job ไม่มีการเลือกพนักงาน
+  // ส่งหนึ่งรายการ (ชื่อ = ชื่อร้าน) เพื่อให้หน้าเช็คอินเข้าสู่หน้าบันทึกเลยทันที
+  var storeEntry = { code: "", name: storeName, shops: [storeName] };
+  return jsonOut_({ status: "success", store: storeName, job: jobName, employees: [storeEntry] });
+}
+
+function handleAttendance_(postData) {
+  var user = postData.user;
+  var shop = postData.shop;
+  var type = postData.type;
+  var base64Image = postData.image;
+  var remark = postData.remark ? String(postData.remark).trim() : "";
+
+  if (user && typeof user === "object") {
+    var insideObj = user;
+    user = insideObj.user || insideObj.username || insideObj.userId || insideObj.empName || insideObj.name || "";
+    if (!shop) shop = insideObj.shop || insideObj.store || insideObj.branch || "";
+    if (!type) type = insideObj.type || insideObj.actionType || insideObj.status || "";
+    if (!remark && insideObj.remark) remark = String(insideObj.remark).trim();
+  }
+
+  user = String(user || "").trim();
+  if (user === "[object Object]" || user === "") {
+    user = String(postData.username || postData.empName || "").trim();
+  }
+
+  shop = String(shop || "").trim();
+  if (shop === "[object Object]" || shop === "undefined" || shop === "") shop = "ไม่ระบุสาขา";
+
+  type = String(type || "").trim();
+  if (type === "[object Object]" || type === "undefined" || type === "") type = "เข้างาน";
+
+  // บันทึกรูปลง Drive
+  var imageUrlText = "";
+  var fileBlob = null;
+  if (base64Image) {
+    var fileName = type + "_" + String(shop).replace(/[/\\?%*:|"<>\s]/g, "_") + "_" +
+      Utilities.formatDate(new Date(), "GMT+7", "yyyyMMdd_HHmmss") + ".jpg";
+    var cleanBase64 = base64Image.indexOf(",") !== -1 ? base64Image.split(",")[1] : base64Image;
+    var decoded = Utilities.base64Decode(cleanBase64);
+    fileBlob = Utilities.newBlob(decoded, "image/jpeg", fileName);
+    imageUrlText = saveImageBlobToDrive(fileBlob);
+  }
+
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var reportSheet = ss.getSheetByName("report") || ss.insertSheet("report");
+
+  if (reportSheet.getLastRow() === 0) {
+    reportSheet.appendRow(["วันที่", "ผู้ใช้งาน", "ชื่อร้านค้า/สาขา", "เวลาเข้างาน", "รูปเข้างาน",
+      "เวลาออกงาน", "รูปออกงาน", "หมายเหตุเข้างาน", "หมายเหตุออกงาน", "เวลาส่งหลังบ้าน", "ชื่อส่งออก", "Job"]);
+  }
+  if (!reportSheet.getRange(1, 12).getValue()) reportSheet.getRange(1, 12).setValue("Job");
+
+  // Job ของสาขานี้ (จากชีต4) เก็บในคอลัมน์ L ของ report
+  // ใช้ Job จากการล็อกอินด้วยรหัสร้านก่อน (ร้านเดียวกันอาจอยู่คนละ Job ในชีต4)
+  var jobName = String(postData.job || "").trim() || shopJobMap_()[shop] || "ไม่ระบุ Job";
+
+  // หาแถวของวันนี้ที่ตรงกับ user + shop (ถ้ามี)
+  var todayInfo = getTodayReportRows_(reportSheet);
+  var userLower = user.toLowerCase();
+  var existingRowIndex = -1;
+  for (var k = 0; k < todayInfo.rows.length; k++) {
+    var row = todayInfo.rows[k];
+    if (!row[0]) continue;
+    if (String(row[1]).trim().toLowerCase() === userLower && String(row[2]).trim() === shop) {
+      existingRowIndex = todayInfo.startRow + k;
+      break;
+    }
+  }
+
+  // ชื่อจริงจากคอลัมน์ Q ของ Users
+  var userSheet = ss.getSheetByName("Users");
+  var finalEmpName = user;
+  var userClean = cleanNameForCompare(user);
+  if (userSheet) {
+    var uData = userSheet.getDataRange().getValues();
+    for (var m = 1; m < uData.length; m++) {
+      if (uData[m][0] && cleanNameForCompare(uData[m][0]) === userClean) {
+        if (uData[m][16]) finalEmpName = String(uData[m][16]).trim();
+        break;
+      }
+    }
+  }
+
+  var now = new Date();
+  if (type === "เข้างาน") {
+    if (existingRowIndex === -1) {
+      reportSheet.appendRow([now, user, shop, now, imageUrlText, "", "", remark, "", now, finalEmpName, jobName]);
+    } else {
+      reportSheet.getRange(existingRowIndex, 4).setValue(now);
+      reportSheet.getRange(existingRowIndex, 5).setValue(imageUrlText);
+      reportSheet.getRange(existingRowIndex, 8).setValue(remark);
+      reportSheet.getRange(existingRowIndex, 10).setValue(now);
+      reportSheet.getRange(existingRowIndex, 11).setValue(finalEmpName);
+      reportSheet.getRange(existingRowIndex, 12).setValue(jobName);
+    }
+  } else if (type === "ไม่สามารถทำงาน") {
+    // ลา/หยุด: ไม่มีรูป ไม่มีเวลาเข้างาน เก็บเหตุผลไว้ในคอลัมน์หมายเหตุเข้างาน
+    // ไม่นับเป็นสาขาที่เข้างานแล้ว (คอลัมน์ D ว่าง)
+    if (existingRowIndex !== -1) {
+      var existingRow = todayInfo.rows[existingRowIndex - todayInfo.startRow];
+      if (existingRow[3]) {
+        return jsonOut_({ status: "error", message: "วันนี้บันทึกเข้างานแล้ว ไม่สามารถแจ้งไม่สามารถทำงานได้" });
+      }
+      reportSheet.getRange(existingRowIndex, 8).setValue(remark);
+      reportSheet.getRange(existingRowIndex, 10).setValue(now);
+      reportSheet.getRange(existingRowIndex, 11).setValue(finalEmpName);
+      reportSheet.getRange(existingRowIndex, 12).setValue(jobName);
+    } else {
+      reportSheet.appendRow([now, user, shop, "", "", "", "", remark, "", now, finalEmpName, jobName]);
+    }
+  } else if (type === "ออกงาน") {
+    if (existingRowIndex !== -1) {
+      reportSheet.getRange(existingRowIndex, 6).setValue(now);
+      reportSheet.getRange(existingRowIndex, 7).setValue(imageUrlText);
+      reportSheet.getRange(existingRowIndex, 9).setValue(remark);
+      reportSheet.getRange(existingRowIndex, 10).setValue(now);
+      reportSheet.getRange(existingRowIndex, 11).setValue(finalEmpName);
+      reportSheet.getRange(existingRowIndex, 12).setValue(jobName);
+    } else {
+      reportSheet.appendRow([now, user, shop, "", "", now, imageUrlText, "", remark, now, finalEmpName, jobName]);
+    }
+  }
+
+  // แจ้งเตือน Telegram (ล้มเหลวก็ไม่ทำให้การบันทึกล้มเหลว)
+  try {
+    var empDistrict = getDistrictByEmployee(finalEmpName, user);
+    var targetGroupId = getTelegramChatIdForDistrict(empDistrict);
+    sendTelegramWithImageBlob(finalEmpName, shop, type, remark, fileBlob, imageUrlText, targetGroupId);
+    sendQuotaSummaryTelegram(empDistrict);
+  } catch (tgError) {
+    console.error("Telegram Notification Error: " + tgError.toString());
+  }
+
+  return jsonOut_({ status: "success" });
+}
+
+// แมปชื่อสาขา (ชื่อเต็มหรือย่อ) -> Job
+// ชีต4: A = Job, B = ชื่อร้านเต็ม | Emp: D = ชื่อย่อ, E = ชื่อร้านเต็ม
+function shopJobMap_() {
+  var map = {};
+  var passRows = SpreadsheetApp.openById(PASS_SHEET_ID).getSheetByName(PASS_TAB).getDataRange().getValues();
+  for (var p = 1; p < passRows.length; p++) {
+    var j = String(passRows[p][0] || "").trim();
+    var f = String(passRows[p][1] || "").trim();
+    if (f && j) map[f] = j;
+  }
+  return map;
+}
+
+// รันครั้งเดียวจาก Apps Script: เติมคอลัมน์ Job (L) ให้แถวเก่าใน report ที่ยังว่าง
+function backfillReportJob() {
+  var reportSheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName("report");
+  if (!reportSheet || reportSheet.getLastRow() < 2) return;
+  if (!reportSheet.getRange(1, 12).getValue()) reportSheet.getRange(1, 12).setValue("Job");
+  var map = shopJobMap_();
+  var last = reportSheet.getLastRow();
+  var data = reportSheet.getRange(2, 1, last - 1, 12).getValues();
+  var out = data.map(function (r) {
+    if (r[11]) return [r[11]];
+    return [map[String(r[2] || "").trim()] || "ไม่ระบุ Job"];
+  });
+  reportSheet.getRange(2, 12, out.length, 1).setValues(out);
+}
+
+function saveImageBlobToDrive(blob) {
+  try {
+    var folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    var file = folder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return file.getUrl();
+  } catch (e) {
+    console.error("Drive upload error: " + e.toString());
+    return "ไม่สามารถบันทึกภาพลง Drive: " + e.toString();
+  }
+}
+
+function sendTelegramWithImageBlob(name, shop, type, remark, fileBlob, driveUrl, targetChatId) {
+  var cfg = getTgConfig_();
+  var timeStr = Utilities.formatDate(new Date(), "GMT+7", "HH:mm:ss");
+
+  var statusSymbol = "";
+  if (type.indexOf("เข้า") !== -1) statusSymbol = "🟢 ";
+  else if (type.indexOf("ออก") !== -1) statusSymbol = "🔴 ";
+  else if (type.indexOf("ไม่สามารถ") !== -1) statusSymbol = "🚫 ";
+
+  var msg = "📌 <b>มีพนักงานบันทึกเวลาทำงาน</b>\n";
+  msg += "👤 ชื่อ: " + name + "\n";
+  msg += "🏪 สาขา/ร้านค้า: " + shop + "\n";
+  msg += "⏱️ ประเภท: <b>" + statusSymbol + type + "</b> (" + timeStr + ")\n";
+  if (remark) msg += "📝 หมายเหตุ: " + remark + "\n";
+  if (driveUrl && driveUrl.indexOf("http") === 0) {
+    msg += "🖼️ ลิงก์รูปบน Drive: <a href='" + driveUrl + "'>คลิกเพื่อดูภาพบน Google Drive</a>\n";
+  }
+
+  var chatId = targetChatId || cfg.chatId;
+
+  if (fileBlob) {
+    var response = UrlFetchApp.fetch("https://api.telegram.org/bot" + cfg.token + "/sendPhoto", {
+      method: "post",
+      payload: { chat_id: chatId, photo: fileBlob, caption: msg, parse_mode: "HTML" },
+      muteHttpExceptions: true
+    });
+    var resJson = JSON.parse(response.getContentText());
+    if (!resJson.ok) {
+      console.warn("Telegram sendPhoto failed: " + resJson.description);
+      sendTelegramTextMessageOnly(msg, chatId);
+    }
+  } else {
+    sendTelegramTextMessageOnly(msg, chatId);
+  }
+}
+
+function sendTelegramTextMessageOnly(text, targetChatId) {
+  var cfg = getTgConfig_();
+  var chatId = targetChatId || cfg.chatId;
+  UrlFetchApp.fetch("https://api.telegram.org/bot" + cfg.token + "/sendMessage", {
+    method: "post",
+    contentType: "application/json",
+    payload: JSON.stringify({ chat_id: chatId, text: text, parse_mode: "HTML" }),
+    muteHttpExceptions: true
+  });
+}
+
+function getScriptUrl() {
+  return ScriptApp.getService().getUrl();
+}
+
+// ส่งทุกข้อความเข้ากลุ่มเดียว (TELEGRAM_CHAT_ID) ไม่แยกตามเขต
+function getTelegramChatIdForDistrict(districtName) {
+  return getTgConfig_().chatId;
+}
+
+function getDistrictByEmployee(empName, username) {
+  try {
+    var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    var quotaData = getRowsCached_("quota", SPREADSHEET_ID, "Quota");
+    if (!quotaData) return "";
+    var lastActiveDistrict = "";
+
+    var targetEmpClean = cleanNameForCompare(empName);
+    var targetUserClean = cleanNameForCompare(username);
+
+    for (var i = 1; i < quotaData.length; i++) {
+      var colA = quotaData[i][0] ? String(quotaData[i][0]).trim() : "";
+      var colC = quotaData[i][2] ? String(quotaData[i][2]).trim() : "";
+
+      if (colA !== "" && isNaN(colA)) lastActiveDistrict = colA;
+      if (colC !== "") {
+        var colCClean = cleanNameForCompare(colC);
+        if (colCClean === targetEmpClean || colCClean === targetUserClean) {
+          return lastActiveDistrict;
+        }
+      }
+    }
+  } catch (e) {
+    console.error("getDistrictByEmployee Error: " + e.toString());
+  }
+  return "";
+}
+
+// สรุป Quota รายเขต ส่งเข้า Telegram ของเขตนั้น
+function sendQuotaSummaryTelegram(targetDistrictName) {
+  try {
+    var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    var quotaSheet = ss.getSheetByName("Quota");
+    var reportSheet = ss.getSheetByName("report");
+    if (!quotaSheet || !reportSheet) {
+      console.error("ไม่พบแผ่นงานชื่อ Quota หรือ report");
+      return;
+    }
+
+    var quotaData = quotaSheet.getDataRange().getValues();
+
+    var checkedInToday = {};
+    getTodayReportRows_(reportSheet).rows.forEach(function (row) {
+      if (!row[0] || !row[3]) return;
+      var logUser = row[1] ? String(row[1]).trim() : "";
+      if (logUser) checkedInToday[cleanNameForCompare(logUser)] = true;
+      var logEmpName = row[10] ? String(row[10]).trim() : "";
+      if (logEmpName) checkedInToday[cleanNameForCompare(logEmpName)] = true;
+    });
+
+    var districts = {};
+    var districtOrder = [];
+    var lastActiveDistrict = "";
+
+    for (var i = 1; i < quotaData.length; i++) {
+      var colA = quotaData[i][0] ? String(quotaData[i][0]).trim() : "";
+      var colC = quotaData[i][2] ? String(quotaData[i][2]).trim() : "";
+      var colD = quotaData[i][3] ? String(quotaData[i][3]).trim() : "";
+
+      if (colA !== "" && isNaN(colA)) lastActiveDistrict = colA;
+      if (lastActiveDistrict === "") continue;
+
+      if (!districts[lastActiveDistrict]) {
+        districts[lastActiveDistrict] = { name: lastActiveDistrict, total: 0, arrived: 0, arrivedList: [], missing: [] };
+        districtOrder.push(lastActiveDistrict);
+      }
+
+      if (colD !== "" && !isNaN(colD)) districts[lastActiveDistrict].total = parseInt(colD, 10);
+
+      if (colC !== "") {
+        if (checkedInToday[cleanNameForCompare(colC)]) {
+          districts[lastActiveDistrict].arrived += 1;
+          districts[lastActiveDistrict].arrivedList.push("• " + colC);
+        } else {
+          districts[lastActiveDistrict].missing.push("• " + colC);
+        }
+      }
+    }
+
+    for (var d = 0; d < districtOrder.length; d++) {
+      var dist = districts[districtOrder[d]];
+      if (targetDistrictName && cleanNameForCompare(dist.name) !== cleanNameForCompare(targetDistrictName)) continue;
+
+      var message = "📊 <b>รายงานสรุปการเช็คอินประจำวัน (Quota)</b>\n";
+      message += "📅 วันที่: " + Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy") + "\n";
+      message += "══════════════════════\n\n";
+      message += "📍 <b>เขต: " + dist.name + "</b>\n";
+      message += "🟢 สรุป: เช็คอินแล้ว " + dist.arrived + " / " + dist.total + " คน (เหลืออีก " + dist.missing.length + " คน)\n";
+      message += "──────────────────────\n";
+      message += "✨ <b>รายชื่อพนักงานที่เช็คอินแล้ว:</b>\n";
+      message += dist.arrivedList.length > 0 ? dist.arrivedList.join("\n") + "\n" : "• ไม่มีข้อมูล\n";
+      message += "──────────────────────\n";
+      message += "❌ <b>ยังไม่ได้เช็คอิน:</b>\n";
+      message += dist.missing.length > 0 ? dist.missing.join("\n") + "\n" : "🎉 เช็คอินครบทุกคนแล้ว\n";
+
+      sendTelegramTextMessageOnly(message, getTelegramChatIdForDistrict(dist.name));
+    }
+  } catch (err) {
+    console.error("sendQuotaSummaryTelegram Error: " + err.toString());
+  }
+}
+
+// ⚠️ ยังไม่ได้เปลี่ยนพฤติกรรม: ฟังก์ชันนี้ล้างคอลัมน์ D ของ Quota ซึ่งเป็นยอดเป้า (total)
+// ที่ sendQuotaSummaryTelegram ใช้อ่าน ต้องยืนยันก่อนว่าตั้งใจล้างคอลัมน์นี้จริงไหม
+function clearDailyAttendance() {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var sheet = ss.getSheetByName("Quota");
+  if (sheet) {
+    var lastRow = sheet.getLastRow();
+    if (lastRow > 1) {
+      sheet.getRange(2, 4, lastRow - 1, 1).clearContent();
+    }
+  }
+}
+
+// ===== รายงานรายเดือน: มาทำงาน / มาสาย / ลา / ขาด เป็นไฟล์ Excel =====
+// นิยาม:
+//   วันทำงาน = วันที่มีการเข้างานอย่างน้อย 1 คนในระบบ (ไม่ต้องตั้งปฏิทินวันหยุดเอง)
+//   มาสาย    = เวลาเข้างานครั้งแรกของวัน หลังเวลาที่กำหนด (Script Property LATE_AFTER, ค่าเริ่มต้น 08:30)
+//   ลา       = วันที่ไม่มีเวลาเข้างาน แต่มีบันทึกลาป่วย / ลากิจ / แผนหยุด
+//   ขาด      = วันทำงาน − วันที่มาทำงาน − วันที่ลา
+// รายชื่อพนักงาน = Emp ที่สถานะ Active
+var LATE_AFTER_DEFAULT = "08:30";
+
+function handleExportMonthly_(monthStr, jobName) {
+  var m = String(monthStr || "").match(/^(\d{4})-(\d{2})$/);
+  if (!m) return jsonOut_({ status: "error", message: "รูปแบบเดือนไม่ถูกต้อง" });
+  var prefix = m[1] + "-" + m[2];
+  var lateAfter = PropertiesService.getScriptProperties().getProperty("LATE_AFTER") || LATE_AFTER_DEFAULT;
+
+  var reportSheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName("report");
+  if (!reportSheet) return jsonOut_({ status: "error", message: "ไม่พบแผ่น report" });
+
+  var jobFilter = String(jobName || "").trim();
+  var useFilter = jobFilter !== "" && jobFilter !== "ทั้งหมด";
+
+  // 1) รายการร้านจากชีต4 (1 รหัส = 1 ร้าน = 1 Job) ใช้เป็นหน่วยที่ส่งออก ไม่มีชื่อพนักงาน
+  //    Job ใช้คอลัมน์ L ของ report ถ้ามี ถ้าไม่มีใช้ชีต4 (A)
+  var roster = {};
+  var rosterList = [];
+  var passRows = SpreadsheetApp.openById(PASS_SHEET_ID).getSheetByName(PASS_TAB).getDataRange().getValues();
+  var seenStores = {};
+  for (var p = 1; p < passRows.length; p++) {
+    var sJob = String(passRows[p][0] || "").trim() || "ไม่ระบุ Job";
+    var sName = String(passRows[p][1] || "").trim();
+    if (!sName || seenStores[sName]) continue;
+    seenStores[sName] = true;
+    var code = "S" + ("000" + (rosterList.length + 1)).slice(-3);
+    var rec = { code: code, name: sName, job: sJob, store: sName, days: {} };
+    roster[cleanNameForCompare(sName)] = rec;
+    rosterList.push(rec);
+  }
+
+  // 2) อ่านบันทึก report ของเดือนนั้น
+  var workDays = {};
+  var rows = reportSheet.getDataRange().getValues();
+  for (var r = 1; r < rows.length; r++) {
+    var row = rows[r];
+    if (!row[0]) continue;
+    var day = Utilities.formatDate(new Date(row[0]), "GMT+7", "yyyy-MM-dd");
+    if (day.indexOf(prefix) !== 0) continue;
+    if (row[3]) workDays[day] = true;
+
+    var keys = [row[10], row[1]].filter(function (v) { return v; }).map(cleanNameForCompare);
+    var person = null;
+    for (var k = 0; k < keys.length && !person; k++) person = roster[keys[k]] || null;
+    if (!person) continue;
+    if (String(row[11] || "").trim()) person.job = String(row[11]).trim(); // Job จากคอลัมน์ L
+
+    var cur = person.days[day] || (person.days[day] = { inTime: "", leave: "" });
+    if (row[3]) {
+      var t = Utilities.formatDate(new Date(row[3]), "GMT+7", "HH:mm");
+      if (!cur.inTime || t < cur.inTime) cur.inTime = t;
+    } else {
+      var note = row[7] ? String(row[7]).trim() : "";
+      if (note.indexOf("ไม่สามารถทำงาน") === 0) {
+        var reason = note.replace(/^ไม่สามารถทำงาน:?\s*/, "").split("|")[0].trim();
+        if (["ลาป่วย", "ลากิจ", "แผนหยุด"].indexOf(reason) === -1) reason = "อื่นๆ";
+        cur.leave = reason;
+      }
+    }
+  }
+
+  // กรองตาม Job หลังรู้ Job จากคอลัมน์ L แล้ว
+  if (useFilter) rosterList = rosterList.filter(function (rec) { return rec.job === jobFilter; });
+
+  // 3) คำนวณรายคน และรายวัน
+  var wDays = Object.keys(workDays).sort();
+  var summaryRows = [];
+  var detailRows = [];
+  rosterList.forEach(function (rec) {
+    var present = 0, late = 0, leaveDays = 0, absent = 0;
+    var lc = { "ลาป่วย": 0, "ลากิจ": 0, "แผนหยุด": 0, "อื่นๆ": 0 };
+    wDays.forEach(function (day) {
+      var cur = rec.days[day];
+      if (cur && cur.inTime) {
+        present++;
+        var isLate = cur.inTime > lateAfter;
+        if (isLate) late++;
+        detailRows.push([day, rec.code, rec.job, rec.store, isLate ? "มาสาย" : "มาทำงาน", cur.inTime]);
+      } else if (cur && cur.leave) {
+        leaveDays++; lc[cur.leave]++;
+        detailRows.push([day, rec.code, rec.job, rec.store, cur.leave, ""]);
+      } else {
+        absent++;
+        detailRows.push([day, rec.code, rec.job, rec.store, "ขาด", ""]);
+      }
+    });
+    var W = wDays.length;
+    summaryRows.push([rec.code, rec.job, rec.store, W, present, late,
+      lc["ลาป่วย"], lc["ลากิจ"], lc["แผนหยุด"], leaveDays, absent,
+      W ? present / W : 0]);
+  });
+
+  // 4) สร้างไฟล์ Excel: ทำชีตชั่วคราว แล้วส่งออกเป็น .xlsx ไปเก็บในโฟลเดอร์ Drive
+  var tmp = SpreadsheetApp.create("tmp_" + prefix + "_" + new Date().getTime());
+  var sh1 = tmp.getSheets()[0];
+  sh1.setName("สรุปรายคน");
+  var h1 = ["รหัส", "Job", "สาขา", "วันทำงาน", "มาทำงาน", "มาสาย", "ลาป่วย", "ลากิจ", "แผนหยุด", "ลารวม", "ขาด", "% มาทำงาน"];
+  writeSheet_(sh1, h1, summaryRows);
+  sh1.getRange(2, 12, Math.max(1, summaryRows.length), 1).setNumberFormat("0.0%");
+
+  var sh2 = tmp.insertSheet("รายวัน");
+  var h2 = ["วันที่", "รหัส", "Job", "สาขา", "สถานะ", "เวลาเข้างาน"];
+  writeSheet_(sh2, h2, detailRows);
+
+  // เก็บเป็น Google Sheet ตรง ๆ: ตั้งชื่อใหม่แล้วย้ายไปโฟลเดอร์ Drive ที่กำหนด
+  var sheetName = "สรุปการเข้างาน_" + prefix + (useFilter ? "_" + jobFilter : "");
+  var tmpFile = DriveApp.getFileById(tmp.getId());
+  tmpFile.setName(sheetName);
+  tmpFile.moveTo(DriveApp.getFolderById(DRIVE_FOLDER_ID));
+
+  return jsonOut_({
+    status: "success",
+    url: tmp.getUrl(),
+    name: sheetName,
+    days: wDays.length,
+    employees: rosterList.length
+  });
+}
+
+// (ไม่ใช้แล้ว) เดิมแปลงเป็น xlsx ไว้ที่นี่
+function unusedXlsxExport_(tmp, tmpFile, prefix, wDays, rosterList) {
+  var xlsxName = "สรุปการเข้างาน_" + prefix + ".xlsx";
+  // DriveApp แปลง Google Sheet เป็น xlsx ไม่ได้ จึงใช้ลิงก์ export ของ Sheets พร้อม OAuth token แทน
+  var exportUrl = "https://docs.google.com/spreadsheets/d/" + tmp.getId() + "/export?format=xlsx";
+  var resp = UrlFetchApp.fetch(exportUrl, {
+    headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true
+  });
+  if (resp.getResponseCode() !== 200) {
+    tmpFile.setTrashed(true);
+    return jsonOut_({ status: "error", message: "แปลงไฟล์ Excel ไม่สำเร็จ (HTTP " + resp.getResponseCode() + ")" });
+  }
+  var xlsx = resp.getBlob().setName(xlsxName);
+  var out = DriveApp.getFolderById(DRIVE_FOLDER_ID).createFile(xlsx);
+  tmpFile.setTrashed(true);
+
+  return jsonOut_({
+    status: "success",
+    url: out.getUrl(),
+    name: xlsxName,
+    days: wDays.length,
+    employees: rosterList.length
+  });
+}
+
+function writeSheet_(sheet, header, data) {
+  sheet.getRange(1, 1, 1, header.length).setValues([header])
+    .setFontWeight("bold").setBackground("#0f2747").setFontColor("#ffffff");
+  if (data.length) sheet.getRange(2, 1, data.length, header.length).setValues(data);
+  sheet.setFrozenRows(1);
+  sheet.autoResizeColumns(1, header.length);
+}
+
+// ดึง File ID จากลิงก์ Drive ที่เก็บในชีต report (รองรับทั้ง open?id= และ /d/ID/)
+function driveFileIdFromUrl_(url) {
+  var s = String(url || "");
+  var m = s.match(/[?&]id=([-\w]+)/) || s.match(/\/d\/([-\w]+)/);
+  return m ? m[1] : "";
+}
+
+function cleanNameForCompare(str) {
+  if (!str) return "";
+  return String(str).toLowerCase().replace(/\s+/g, "").replace(/หน่วยแทน/g, "").replace(/\(/g, "").replace(/\)/g, "");
+}
