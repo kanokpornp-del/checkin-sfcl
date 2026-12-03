@@ -237,6 +237,11 @@
         .reason-chip.on { background: linear-gradient(135deg, #fca5a5, #ef4444); color: #fff; border-color: transparent; box-shadow: 0 6px 14px rgba(239,68,68,.3); }
       .hg{display:inline-flex;vertical-align:middle;margin-left:8px;color:#1e40af;animation:hgSpin 1.2s linear infinite}
   @keyframes hgSpin{to{transform:rotate(360deg)}}
+  .wait-overlay{position:fixed;inset:0;background:rgba(15,39,71,.45);backdrop-filter:blur(5px);display:grid;place-items:center;z-index:1100;animation:fadeIn .2s ease}
+  .wait-overlay.hidden{display:none}
+  .wait-card{background:#fff;border-radius:24px;padding:28px 34px;text-align:center;min-width:220px;box-shadow:0 30px 60px rgba(0,0,0,.3)}
+  .wait-hg{width:64px;height:64px;margin:0 auto 12px;color:#1e40af;animation:hgSpin 1.2s linear infinite}
+  .wait-text{font-size:15px;font-weight:700;color:#0f172a}
   @media (min-width: 900px){ .container{ max-width: 640px !important; } .app-logo{ height: 150px; max-width: 360px; } }
 </style>
     <meta property="og:type" content="website">
@@ -347,6 +352,13 @@
         </section>
     </div>
 
+    <div id="waitOverlay" class="wait-overlay hidden">
+        <div class="wait-card">
+            <div class="wait-hg"><svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M6 2h12M6 22h12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M7 2c0 5 5 6 5 10s-5 5-5 10M17 2c0 5-5 6-5 10s5 5 5 10" stroke="currentColor" stroke-width="2" fill="none"/><path d="M8.5 19c.6-1.6 3.5-2.6 3.5-5s-2.9-3.4-3.5-5h7c-.6 1.6-3.5 2.6-3.5 5s2.9 3.4 3.5 5z" fill="#60a5fa"/></svg></div>
+            <div class="wait-text" id="waitText">กรุณารอสักครู่</div>
+        </div>
+    </div>
+
     <div id="okOverlay" class="ok-overlay hidden">
         <div class="ok-card">
             <div class="ok-ring"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
@@ -384,10 +396,25 @@
 
         function getWaveDots() { return '<span class="hg"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 2h12M6 22h12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M7 2c0 5 5 6 5 10s-5 5-5 10M17 2c0 5-5 6-5 10s5 5 5 10" stroke="currentColor" stroke-width="2" fill="none"/><path d="M8.5 19c.6-1.6 3.5-2.6 3.5-5s-2.9-3.4-3.5-5h7c-.6 1.6-3.5 2.6-3.5 5s2.9 3.4 3.5 5z" fill="#60a5fa"/></svg></span>'; }
 
+        let waitCount = 0;
+        function showWait(text) {
+            waitCount++;
+            document.getElementById('waitText').innerText = text || "กรุณารอสักครู่";
+            document.getElementById('waitOverlay').classList.remove('hidden');
+        }
+        function hideWait() {
+            waitCount = Math.max(0, waitCount - 1);
+            if (waitCount === 0) document.getElementById('waitOverlay').classList.add('hidden');
+        }
         async function callApi(url, options) {
-            const res = await fetch(url, options);
-            if (!res.ok) throw new Error("HTTP " + res.status);
-            return res.json();
+            showWait();
+            try {
+                const res = await fetch(url, options);
+                if (!res.ok) throw new Error("HTTP " + res.status);
+                return await res.json();
+            } finally {
+                hideWait();
+            }
         }
         function getJson(query) { return callApi(`${WEB_APP_URL}?${query}`); }
 
@@ -451,7 +478,7 @@
             const loginMsg = document.getElementById('loginMsg');
             if (pin.length !== PIN_LENGTH) return;
 
-            loginMsg.innerHTML = "กรุณารอสักครู่" + getWaveDots();
+            loginMsg.innerText = "";
 
             callApi(WEB_APP_URL, { method: "POST", body: JSON.stringify({ action: "login", pass: pin }) })
                 .then(data => {
