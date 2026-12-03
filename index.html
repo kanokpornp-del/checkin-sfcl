@@ -394,7 +394,7 @@
             }, function (error) { console.log(error.message); }, { enableHighAccuracy: true, timeout: 10000 });
         }
 
-        function getWaveDots() { return '<span class="hg"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 2h12M6 22h12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M7 2c0 5 5 6 5 10s-5 5-5 10M17 2c0 5-5 6-5 10s5 5 5 10" stroke="currentColor" stroke-width="2" fill="none"/><path d="M8.5 19c.6-1.6 3.5-2.6 3.5-5s-2.9-3.4-3.5-5h7c-.6 1.6-3.5 2.6-3.5 5s2.9 3.4 3.5 5z" fill="#60a5fa"/></svg></span>'; }
+        function getWaveDots() { return ''; }
 
         let waitCount = 0;
         function showWait(text) {
@@ -681,7 +681,7 @@
         });
 
         function processPhoto(srcData) {
-            document.getElementById('actionMsg').innerHTML = "กำลังฝังลายน้ำลงบนรูปภาพ" + getWaveDots();
+            document.getElementById('actionMsg').innerHTML = "กรุณารอสักครู่";
             {
                 const img = new Image();
                 img.onload = function () {
@@ -753,7 +753,7 @@
             if (!base64Image) { actionMsg.innerText = "⚠️ กรุณาถ่ายรูปก่อนบันทึก"; return; }
 
             btnSave.disabled = true; btnRetry.disabled = true;
-            actionMsg.innerHTML = "กำลังอัปโหลดข้อมูลหลังบ้าน" + getWaveDots();
+            actionMsg.innerHTML = "กรุณารอสักครู่";
 
             const payload = { action: "attendance", user: currentUser, shop: currentShop, job: currentJob, type: currentType, image: base64Image, remark: remark };
             callApi(WEB_APP_URL, { method: "POST", body: JSON.stringify(payload) })
@@ -781,7 +781,7 @@
             document.getElementById('loginSection').classList.add('hidden');
             document.getElementById('substituteSection').classList.remove('hidden');
             const subMsg = document.getElementById('subMsg');
-            subMsg.innerHTML = "กำลังโหลดข้อมูลพนักงานแทน" + getWaveDots();
+            subMsg.innerHTML = "กรุณารอสักครู่";
             getJson("action=getSubData").then(data => {
                 if (data.status !== "success") { subMsg.innerText = "❌ " + (data.message || "โหลดข้อมูลไม่สำเร็จ"); return; }
                 subMsg.innerText = "";
@@ -905,7 +905,7 @@
             const remark = "ไม่สามารถทำงาน: " + cannotReason + (extra ? " | " + extra : "");
             currentType = "ไม่สามารถทำงาน";
             btn.disabled = true;
-            msg.innerHTML = "กำลังบันทึก" + getWaveDots();
+            msg.innerHTML = "กรุณารอสักครู่";
 
             const payload = { action: "attendance", user: currentUser, shop: currentShop, job: currentJob, type: currentType, image: "", remark: remark };
             callApi(WEB_APP_URL, { method: "POST", body: JSON.stringify(payload) })
