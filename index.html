@@ -235,7 +235,10 @@
         .reason-chip { padding: 14px 6px; border-radius: 16px; border: 1px solid var(--line); background: #fff; font-size: 14px; font-weight: 600; color: var(--ink); cursor: pointer; transition: .2s; }
         .reason-chip:hover { border-color: #fca5a5; }
         .reason-chip.on { background: linear-gradient(135deg, #fca5a5, #ef4444); color: #fff; border-color: transparent; box-shadow: 0 6px 14px rgba(239,68,68,.3); }
-    </style>
+      .hg{display:inline-flex;vertical-align:middle;margin-left:8px;color:#1e40af;animation:hgSpin 1.2s linear infinite}
+  @keyframes hgSpin{to{transform:rotate(360deg)}}
+  @media (min-width: 900px){ .container{ max-width: 640px !important; } .app-logo{ height: 150px; max-width: 360px; } }
+</style>
     <meta property="og:type" content="website">
     <meta property="og:title" content="ระบบเช็คอินพนักงาน SF">
     <meta property="og:description" content="เข้าสู่ระบบด้วยรหัสร้าน 4 หลัก แล้วเช็คอินเข้างาน ออกงาน">
@@ -379,7 +382,7 @@
             }, function (error) { console.log(error.message); }, { enableHighAccuracy: true, timeout: 10000 });
         }
 
-        function getWaveDots() { return '<span class="loader-pill"><span class="orb"></span><span class="bar-sh"></span></span>'; }
+        function getWaveDots() { return '<span class="hg"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 2h12M6 22h12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M7 2c0 5 5 6 5 10s-5 5-5 10M17 2c0 5-5 6-5 10s5 5 5 10" stroke="currentColor" stroke-width="2" fill="none"/><path d="M8.5 19c.6-1.6 3.5-2.6 3.5-5s-2.9-3.4-3.5-5h7c-.6 1.6-3.5 2.6-3.5 5s2.9 3.4 3.5 5z" fill="#60a5fa"/></svg></span>'; }
 
         async function callApi(url, options) {
             const res = await fetch(url, options);
@@ -448,7 +451,7 @@
             const loginMsg = document.getElementById('loginMsg');
             if (pin.length !== PIN_LENGTH) return;
 
-            loginMsg.innerHTML = "⏳ กรุณารอสักครู่" + getWaveDots();
+            loginMsg.innerHTML = "กรุณารอสักครู่" + getWaveDots();
 
             callApi(WEB_APP_URL, { method: "POST", body: JSON.stringify({ action: "login", pass: pin }) })
                 .then(data => {
@@ -651,7 +654,7 @@
         });
 
         function processPhoto(srcData) {
-            document.getElementById('actionMsg').innerHTML = "⏳ กำลังฝังลายน้ำลงบนรูปภาพ" + getWaveDots();
+            document.getElementById('actionMsg').innerHTML = "กำลังฝังลายน้ำลงบนรูปภาพ" + getWaveDots();
             {
                 const img = new Image();
                 img.onload = function () {
@@ -723,7 +726,7 @@
             if (!base64Image) { actionMsg.innerText = "⚠️ กรุณาถ่ายรูปก่อนบันทึก"; return; }
 
             btnSave.disabled = true; btnRetry.disabled = true;
-            actionMsg.innerHTML = "⏳ กำลังอัปโหลดข้อมูลหลังบ้าน" + getWaveDots();
+            actionMsg.innerHTML = "กำลังอัปโหลดข้อมูลหลังบ้าน" + getWaveDots();
 
             const payload = { action: "attendance", user: currentUser, shop: currentShop, job: currentJob, type: currentType, image: base64Image, remark: remark };
             callApi(WEB_APP_URL, { method: "POST", body: JSON.stringify(payload) })
@@ -751,7 +754,7 @@
             document.getElementById('loginSection').classList.add('hidden');
             document.getElementById('substituteSection').classList.remove('hidden');
             const subMsg = document.getElementById('subMsg');
-            subMsg.innerHTML = "⏳ กำลังโหลดข้อมูลพนักงานแทน" + getWaveDots();
+            subMsg.innerHTML = "กำลังโหลดข้อมูลพนักงานแทน" + getWaveDots();
             getJson("action=getSubData").then(data => {
                 if (data.status !== "success") { subMsg.innerText = "❌ " + (data.message || "โหลดข้อมูลไม่สำเร็จ"); return; }
                 subMsg.innerText = "";
@@ -875,7 +878,7 @@
             const remark = "ไม่สามารถทำงาน: " + cannotReason + (extra ? " | " + extra : "");
             currentType = "ไม่สามารถทำงาน";
             btn.disabled = true;
-            msg.innerHTML = "⏳ กำลังบันทึก" + getWaveDots();
+            msg.innerHTML = "กำลังบันทึก" + getWaveDots();
 
             const payload = { action: "attendance", user: currentUser, shop: currentShop, job: currentJob, type: currentType, image: "", remark: remark };
             callApi(WEB_APP_URL, { method: "POST", body: JSON.stringify(payload) })
